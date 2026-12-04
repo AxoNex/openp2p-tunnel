@@ -47,7 +47,14 @@ This project is based on OpenP2P NAT traversal. It supports creating the `optun`
 - **Watchdog mechanism**: `openp2p_core.sh` automatically invokes the idempotent `netfix` about every 10 seconds after `optun` comes online.
 - **Process keep-alive**: Move `openp2p` and the watchdog loop out of the app cgroup into the root group by writing to `/sys/fs/cgroup/cgroup.procs` and applying `renice -20`, preventing them from being frozen by the freezer when the app goes to the background.
 - **Control script**: The WebUI calls `openp2pctl` via KernelSU `ksu.exec` with JSON output; it supports status, start/stop, config, logs, TUN, diagnostics, `netfix`, `netpin`, etc.
-- **WebUI**: Source is in `webui/`; on a networked machine run `pnpm install && pnpm build`, and the output goes to `../webroot`; the shell layer does not depend on the WebUI. The core binary is bundled with the module, which provides no in-app update.
+- **WebUI**: Source is in `webui/`; on a networked machine run `pnpm install && pnpm build`, and the output goes to `../webroot`; the shell layer does not depend on the WebUI. The core binary is bundled with the module and can also be updated online from GitHub Releases via Config → Core update or `openp2pctl update` (verified against the release asset SHA-256).
+
+## Updating the core
+
+- **WebUI**: Config page → "Core update" → "Check & update".
+- **Command line**: `su -c "sh /data/adb/modules/openp2p-tunnel/openp2pctl update --human"`.
+
+The update source is the latest GitHub Release of [openp2p-cn/openp2p](https://github.com/openp2p-cn/openp2p) (`/releases/latest`, so pre-releases are excluded automatically). After downloading, the release asset's `sha256` digest is verified; on mismatch the update is aborted and the existing binary is kept. On success the old binary is backed up as `openp2p.bak` and the service is restarted. To pin a version, use `openp2pctl update 3.25.11 --human` (an explicitly requested version may be a downgrade).
 
 ## Troubleshooting
 
@@ -81,6 +88,7 @@ openp2p-tunnel/
 ├── openp2p_core.sh      # watchdog loop (monitor/restart openp2p)
 ├── action.sh            # manager action button
 ├── openp2pctl           # JSON control script (WebUI backend)
+├── fetch-openp2p.sh     # on-device core updater (GitHub Releases + SHA-256 verification)
 ├── uninstall.sh
 ├── openp2p              # linux-arm64 binary (system-level TUN, downloaded from GitHub Releases by scripts/fetch-binary.sh)
 ├── config/config.json   # default config template

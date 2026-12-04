@@ -5,18 +5,30 @@ import { useI18n } from "vue-i18n";
 import { api } from "../../../lib/api";
 import { uiStore } from "../../../lib/stores/uiStore";
 import { ICONS } from "../icons";
-import type { AppConfig, UpdateResult, UiStyle } from "../../../lib/types";
+import type { AppConfig, UiStyle, UpdateResult } from "../../../lib/types";
 
 const { t } = useI18n();
 
 const config = ref<AppConfig | null>(null);
 const saving = ref(false);
+
 const currentVersion = ref("");
 const updateResult = ref<UpdateResult | null>(null);
 const updating = ref(false);
-const updateStage = ref("");
-const showErrorDialog = ref(false);
-const errorMessage = ref("");
+const updateStage = ref<"" | "checking" | "downloading" | "restarting">("");
+
+const stageLabel = computed(() => {
+  switch (updateStage.value) {
+    case "checking":
+      return t("config.checking");
+    case "downloading":
+      return t("config.downloading");
+    case "restarting":
+      return t("config.restarting");
+    default:
+      return t("config.updating");
+  }
+});
 
 const langCode = ref(uiStore.lang);
 const styleCode = ref<UiStyle>(uiStore.uiStyle);
@@ -41,7 +53,7 @@ const serverHost = computed({
   },
 });
 const shareBandwidth = computed({
-  get: () => String(config.value?.network.ShareBandwidth ?? 3),
+  get: () => String(config.value?.network.ShareBandwidth ?? 0),
   set: (v: string) => {
     if (config.value) config.value.network.ShareBandwidth = Number(v) || 0;
   },
@@ -69,6 +81,64 @@ function eventValue(event: Event): string {
   return String((event.target as HTMLInputElement).value ?? "");
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function loadVersion(): Promise<void> {
+  try {
+    currentVersion.value = (await api.getStatus()).version || "";
+  } catch {
+    // 版本读取失败不影响配置编辑
+  }
+}
+
+async function updateCore(): Promise<void> {
+  if (updating.value) return;
+  updating.value = true;
+  updateResult.value = null;
+  updateStage.value = "checking";
+  try {
+    await api.update();
+    for (let i = 0; i < 480; i++) {
+      await sleep(750);
+      const st = await api.getUpdateStatus();
+      updateStage.value = st.stage ?? "";
+      if (!st.running && st.done) {
+        updateResult.value = {
+          ok: st.ok ?? false,
+          up_to_date: st.up_to_date ?? false,
+          current: st.current ?? "",
+          new: st.new ?? "",
+          message: st.message ?? "",
+        };
+        if (st.ok) await loadVersion();
+        break;
+      }
+      if (i === 479) {
+        updateResult.value = {
+          ok: false,
+          up_to_date: false,
+          current: "",
+          new: "",
+          message: t("config.updateTimeout"),
+        };
+      }
+    }
+  } catch (e) {
+    updateResult.value = {
+      ok: false,
+      up_to_date: false,
+      current: "",
+      new: "",
+      message: (e as Error).message,
+    };
+  } finally {
+    updating.value = false;
+    updateStage.value = "";
+  }
+}
+
 function eventSelected(event: Event): boolean {
   return Boolean((event.target as HTMLElement & { selected?: boolean }).selected);
 }
@@ -78,110 +148,6 @@ async function load(): Promise<void> {
     config.value = await api.getConfig();
   } catch (e) {
     uiStore.notify((e as Error).message);
-  }
-}
-
-async function loadVersion(): Promise<void> {
-  try {
-    currentVersion.value = (await api.getStatus()).version;
-  } catch {
-    currentVersion.value = "";
-  }
-}
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-function stageLabel(stage: string): string {
-  switch (stage) {
-    case "checking":
-      return t("config.checking");
-    case "downloading":
-      return t("config.downloading");
-    case "restarting":
-      return t("config.restarting");
-    default:
-      return stage;
-  }
-}
-
-async function updateCore(): Promise<void> {
-  updating.value = true;
-  updateStage.value = t("config.checking");
-  updateResult.value = null;
-  try {
-    await api.update();
-    const deadline = Date.now() + 120000;
-    let done = false;
-    while (Date.now() < deadline) {
-      await sleep(800);
-      const st = await api.getUpdateStatus().catch(() => null);
-      if (!st) continue;
-      if (st.done) {
-        done = true;
-        const result: UpdateResult = {
-          ok: !!st.ok,
-          current: st.current ?? "",
-          new: st.new ?? "",
-          up_to_date: !!st.up_to_date,
-          message: st.message ?? "",
-        };
-        updateResult.value = result;
-        if (result.up_to_date) {
-          uiStore.notify(`${t("config.upToDateSnack")} (${result.current})`);
-        } else if (result.ok) {
-          uiStore.notify(t("config.updatedSnack", { version: result.new || "?" }));
-        } else {
-          showError(result.message || t("config.updateFailed"));
-        }
-        break;
-      }
-      if (st.running && st.stage) {
-        updateStage.value = stageLabel(st.stage);
-      }
-    }
-    if (!done) {
-      showError(t("config.updateTimeout"));
-    }
-    await loadVersion();
-  } catch (e) {
-    showError((e as Error).message);
-  } finally {
-    updating.value = false;
-    updateStage.value = "";
-  }
-}
-
-function showError(msg: string): void {
-  errorMessage.value = msg;
-  showErrorDialog.value = true;
-}
-
-async function copyError(): Promise<void> {
-  const ok = await copyText(errorMessage.value);
-  uiStore.notify(ok ? t("config.copied") : t("config.copyFailed"));
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // 回退到 execCommand
-  }
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(ta);
-    return ok;
-  } catch {
-    return false;
   }
 }
 
@@ -275,34 +241,29 @@ onMounted(() => {
 
     <p class="md3-section-title">{{ t("config.coreUpdate") }}</p>
     <div class="md3-card">
-      <div class="md3-row">
-        <div class="copy">
-          <strong>{{ t("config.currentVersion") }}</strong>
-          <span>{{ t("config.coreUpdateSummary") }}</span>
-        </div>
-        <span class="md3-value">{{ currentVersion || t("common.detecting") }}</span>
+      <div class="copy">
+        <strong>{{ t("config.currentVersion") }}: {{ currentVersion || "-" }}</strong>
+        <p class="update-summary">{{ t("config.coreUpdateSummary") }}</p>
       </div>
-      <template v-if="updating">
-        <hr class="md3-divider" />
-        <div class="md3-busy">
-          <md-circular-progress indeterminate></md-circular-progress>
-          <span>{{ updateStage }}</span>
-        </div>
-      </template>
-      <template v-else-if="updateResult">
-        <hr class="md3-divider" />
-        <div class="md3-row">
-          <div class="copy">
-            <strong>{{
-              updateResult.ok ? t("config.updateResult") : t("config.updateFailed")
-            }}</strong>
-            <span>{{ updateResult.up_to_date ? t("config.upToDate") : updateResult.message }}</span>
-          </div>
-          <span class="md3-value">{{ updateResult.new || "-" }}</span>
-        </div>
-      </template>
-      <div class="md3-actions" style="margin-top: 12px">
-        <md-filled-button class="grow" :disabled="updating" @click="updateCore">
+      <div v-if="updating" class="update-status">
+        <md-circular-progress indeterminate class="update-spinner" />
+        <span>{{ stageLabel }}</span>
+      </div>
+      <div
+        v-else-if="updateResult"
+        class="update-status"
+        :class="updateResult.ok ? 'update-ok' : 'update-error'"
+      >
+        <span v-if="updateResult.ok && updateResult.up_to_date">
+          {{ t("config.upToDate") }} ({{ updateResult.current }})
+        </span>
+        <span v-else-if="updateResult.ok">
+          {{ t("config.updated") }}: {{ updateResult.current }} → {{ updateResult.new }}
+        </span>
+        <span v-else>{{ updateResult.message }}</span>
+      </div>
+      <div class="md3-actions update-actions">
+        <md-filled-button :disabled="updating" @click="updateCore">
           {{ updating ? t("config.updating") : t("config.updateToLatest") }}
         </md-filled-button>
       </div>
@@ -335,17 +296,6 @@ onMounted(() => {
         <md-switch :selected="monet" @change="onMonetChange($event)" />
       </div>
     </div>
-
-    <md-dialog :open="showErrorDialog" @closed="showErrorDialog = false">
-      <div slot="headline">{{ t("config.updateFailed") }}</div>
-      <div>{{ errorMessage }}</div>
-      <div slot="actions">
-        <md-text-button @click="copyError">{{ t("config.copyError") }}</md-text-button>
-        <md-text-button @click="showErrorDialog = false">
-          {{ t("common.close") }}
-        </md-text-button>
-      </div>
-    </md-dialog>
 
     <div class="md3-card">
       <div class="md3-actions">
@@ -386,5 +336,39 @@ onMounted(() => {
 
 .md3-select {
   width: 100%;
+}
+
+.update-summary {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.update-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.update-spinner {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.update-ok {
+  color: var(--md-sys-color-primary);
+}
+
+.update-error {
+  color: var(--md-sys-color-error, #b3261e);
+}
+
+.update-actions {
+  margin-top: 10px;
 }
 </style>

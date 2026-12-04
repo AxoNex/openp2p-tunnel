@@ -47,7 +47,14 @@
 - **守护机制**：`openp2p_core.sh` 在 `optun` 上线后约每 10 秒自动调用幂等 `netfix`。
 - **进程保活**：将 openp2p 与守护循环迁出应用 cgroup，写入 `/sys/fs/cgroup/cgroup.procs` 根组并 `renice -20`，避免切后台被 freezer 冻结。
 - **控制脚本**：WebUI 通过 KernelSU `ksu.exec` 调用 `openp2pctl`，输出 JSON；支持状态、启停、配置、日志、TUN、诊断、netfix、netpin 等。
-- **WebUI**：源码在 `webui/`，联网机器 `pnpm install && pnpm build`，产物到 `../webroot`；shell 层不依赖 WebUI。核心二进制随模块打包，模块内不提供在线更新。
+- **WebUI**：源码在 `webui/`，联网机器 `pnpm install && pnpm build`，产物到 `../webroot`；shell 层不依赖 WebUI。核心二进制随模块打包，也可在 WebUI「配置 → 核心更新」或 `openp2pctl update` 从 GitHub Releases 在线更新（按发布资产 SHA-256 校验）。
+
+## 更新核心
+
+- **WebUI**：配置页 →「核心更新」→「检查并更新」。
+- **命令行**：`su -c "sh /data/adb/modules/openp2p-tunnel/openp2pctl update --human"`。
+
+更新源为 [openp2p-cn/openp2p](https://github.com/openp2p-cn/openp2p) 的最新 GitHub Release（`/releases/latest` 自动排除 pre-release）。下载后使用 release asset 自带的 `sha256` digest 校验；校验失败会中止更新并保留原二进制。成功后旧版本备份为 `openp2p.bak`，并重启服务。需要指定版本时可用 `openp2pctl update 3.25.11 --human`（显式指定版本允许回退）。
 
 ## 错误排查
 
@@ -81,6 +88,7 @@ openp2p-tunnel/
 ├── openp2p_core.sh      # 守护循环 (监控/拉起 openp2p)
 ├── action.sh            # 管理器动作按钮
 ├── openp2pctl           # JSON 控制脚本 (WebUI 后端)
+├── fetch-openp2p.sh     # 设备端核心更新 (GitHub Releases + SHA-256 校验)
 ├── uninstall.sh
 ├── openp2p              # linux-arm64 二进制 (系统级 TUN, 由 scripts/fetch-binary.sh 从 GitHub Releases 下载)
 ├── config/config.json   # 默认配置模板

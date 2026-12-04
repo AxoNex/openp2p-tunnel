@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { PATHS, MODULE_DIR } from "./constants";
-import type {
-  AppConfig,
-  ServiceStatus,
-  TunStatus,
-  UpdateStatus,
-} from "./types";
+import type { AppConfig, ServiceStatus, TunStatus, UpdateStatus } from "./types";
 
 interface KsuExecResult {
   errno: number;
@@ -74,11 +69,6 @@ export const api = {
   restart: async () => run("restart"),
   toggle: async () => run("toggle"),
 
-  update: async (): Promise<{ started: boolean }> =>
-    JSON.parse(await run("update")),
-  getUpdateStatus: async (): Promise<UpdateStatus> =>
-    JSON.parse(await run("update-status")),
-
   openLink: async (url: string): Promise<void> => {
     if (!ksuExec) throw new Error(BRIDGE_UNAVAILABLE_MESSAGE);
     await ksuExec(
@@ -90,4 +80,14 @@ export const api = {
     const json = JSON.stringify(config, null, 2);
     await run("config", ["import", toBase64(json)]);
   },
+
+  // 更新 openp2p 核心: 后台异步执行, 通过 getUpdateStatus 轮询进度
+  update: async (version?: string): Promise<{ started: boolean }> => {
+    if (version && !/^\d+(\.\d+){1,3}$/.test(version)) {
+      throw new Error("无效的版本号");
+    }
+    return JSON.parse(await run("update", version ? [version] : []));
+  },
+  getUpdateStatus: async (): Promise<UpdateStatus> =>
+    JSON.parse(await run("update-status")),
 };

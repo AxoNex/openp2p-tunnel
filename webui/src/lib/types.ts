@@ -43,19 +43,19 @@ export interface TunStatus {
 
 export interface UpdateResult {
   ok: boolean;
+  up_to_date: boolean;
   current: string;
   new: string;
-  up_to_date: boolean;
   message: string;
 }
 
 export interface UpdateStatus {
   running: boolean;
   done?: boolean;
+  ok?: boolean;
+  up_to_date?: boolean;
   stage?: "checking" | "downloading" | "restarting";
   current?: string;
   new?: string;
-  ok?: boolean;
-  up_to_date?: boolean;
   message?: string;
 }

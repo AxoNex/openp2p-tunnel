@@ -12,6 +12,8 @@
 #   version                   → openp2p 二进制版本
 #   diag                      → 完整诊断 (网络/路由/iptables/进程/日志)
 #   netfix                    → 修复跨设备连通性 (子网路由 + FORWARD/SNAT, 重启恢复)
+#   update [<版本>]           → 从 GitHub Releases 更新 openp2p 核心 (异步; WebUI 轮询 update-status)
+#   update-status             → 读取后台更新进度 JSON
 # 所有子命令加 --human 输出人类可读文本 (供 action.sh / 终端)
 
 MODDIR="$(cd "$(dirname "$0")" && pwd)"
@@ -23,6 +25,7 @@ DEFAULT_CONFIG="${MODDIR}/config/config.json"
 LOG_DIR="${MODDIR}/log"
 RUN_LOG="${LOG_DIR}/openp2p.log"
 OPENP2P="${MODDIR}/openp2p"
+UPDATE_STATE="${MODDIR}/update.state"
 MODULE_PROP="${MODDIR}/module.prop"
 
 mkdir -p "${CONFIG_DIR}" "${LOG_DIR}" 2>/dev/null
@@ -43,6 +46,17 @@ json_escape() {
     # 转义 JSON 字符串中的反斜杠/双引号 (最小安全版, 不用 \x0a/\r 等非 POSIX 转义,
     # toybox sed 对 \x 十六进制转义可能报错导致整个 sed 失败返回空)
     printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+# 原子写更新状态: 先写临时文件再 rename, 避免 WebUI 轮询读到写了一半的 JSON
+write_state() {
+    local line
+    line=$(printf "$@") || return 1
+    printf '%s\n' "$line" > "${UPDATE_STATE}.tmp" 2>/dev/null || return 1
+    mv -f "${UPDATE_STATE}.tmp" "$UPDATE_STATE" 2>/dev/null || {
+        rm -f "${UPDATE_STATE}.tmp" 2>/dev/null
+        return 1
+    }
 }
 
 json_get() {
@@ -79,7 +93,7 @@ get_version() {
     # 3) 二进制内提取 (位数过滤, 拒绝 "3.25.1390625802" 这类元数据垃圾串)
     local v=""
     mkdir -p "${MODDIR}/log" 2>/dev/null
-    v=$(cd "$MODDIR" 2>/dev/null && "${OPENP2P}" -v 2>/dev/null | head -1)
+    v=$(cd "$MODDIR" 2>/dev/null && "${OPENP2P}" -v 2>/dev/null | head -1 | tr -d '\r')
     if [ -z "$v" ]; then
         v=$(grep -hoE 'version: [0-9]+\.[0-9]+\.[0-9]+' \
             "${MODDIR}/log/openp2p.log" 2>/dev/null \
@@ -91,6 +105,18 @@ get_version() {
             | awk -F'[.]' 'length($2) <= 3 && length($3) <= 3 { k = $2*1000 + $3; if (k > m) { m = k; b = $0 } } END { print b }')
     fi
     echo "$v"
+}
+
+# 版本号数值比较: version_gt A B 在 A>B 时返回 0
+version_gt() {
+    awk -v a="$1" -v b="$2" 'BEGIN {
+        n = split(a, x, "."); m = split(b, y, ".")
+        for (i = 1; i <= n || i <= m; i++) {
+            if ((x[i] + 0) > (y[i] + 0)) exit 0
+            if ((x[i] + 0) < (y[i] + 0)) exit 1
+        }
+        exit 1
+    }'
 }
 
 get_node_name() {
@@ -504,6 +530,107 @@ cmd_netunpin() {
     return 0
 }
 
+# ===== 更新 openp2p 核心 (异步) =====
+# WebUI 调用 update → 立即返回 {started:true}, 后台 worker 把进度 JSON 写入 UPDATE_STATE;
+# WebUI 轮询 update-status 读取进度 (stage: checking/downloading/restarting/done)。
+# 终端 (--human) 走同步路径直接调用 fetch-openp2p.sh。
+# 更新源: GitHub Releases (openp2p-cn/openp2p), 下载后按 release asset 的 sha256 校验。
+
+__update_worker() {
+    local ver="$1" cur latest rc out msg newver was_running=0
+    cur=$(get_version)
+    is_running && was_running=1
+    write_state '{"running":true,"stage":"checking","current":"%s"}' "$(json_escape "$cur")"
+
+    if [ -n "$ver" ]; then
+        out=$(sh "${MODDIR}/fetch-openp2p.sh" --ver "$ver" --check 2>&1)
+    else
+        out=$(sh "${MODDIR}/fetch-openp2p.sh" --check 2>&1)
+    fi
+    rc=$?
+    latest=$(printf '%s\n' "$out" | sed -n 's/^latest=//p' | head -n1)
+
+    if [ $rc -ne 0 ] || [ -z "$latest" ]; then
+        msg=$(printf '%s' "$out" | tr '\r\n\t' '   ' | tr -s ' ')
+        [ -z "$msg" ] && msg="检查更新失败"
+        write_state '{"running":false,"done":true,"ok":false,"current":"%s","message":"%s"}' \
+            "$(json_escape "$cur")" "$(json_escape "$msg")"
+        return 1
+    fi
+
+    # 未指定版本时只升不降: GitHub 最新版不高于当前版本则直接结束
+    if [ -z "$ver" ] && [ -n "$cur" ] && ! version_gt "$latest" "$cur"; then
+        write_state '{"running":false,"done":true,"ok":true,"up_to_date":true,"current":"%s","new":"%s","message":"已是最新版本 (%s)"}' \
+            "$(json_escape "$cur")" "$(json_escape "$latest")" "$(json_escape "$cur")"
+        return 0
+    fi
+
+    write_state '{"running":true,"stage":"downloading","current":"%s","new":"%s"}' \
+        "$(json_escape "$cur")" "$(json_escape "$latest")"
+
+    if [ -n "$ver" ]; then
+        out=$(sh "${MODDIR}/fetch-openp2p.sh" --ver "$ver" --no-restart 2>&1)
+    else
+        out=$(sh "${MODDIR}/fetch-openp2p.sh" --no-restart 2>&1)
+    fi
+    rc=$?
+    msg=$(printf '%s' "$out" | tr '\r\n\t' '   ' | tr -s ' ')
+
+    if [ $rc -ne 0 ]; then
+        [ -z "$msg" ] && msg="更新失败"
+        # 替换阶段失败时服务可能已停, 仅当它确实已停止时才恢复
+        [ "$was_running" = 1 ] && ! is_running && do_start >/dev/null 2>&1
+        write_state '{"running":false,"done":true,"ok":false,"current":"%s","message":"%s"}' \
+            "$(json_escape "$cur")" "$(json_escape "$msg")"
+        return 1
+    fi
+
+    write_state '{"running":true,"stage":"restarting","current":"%s","new":"%s"}' \
+        "$(json_escape "$cur")" "$(json_escape "$latest")"
+
+    newver=$(get_version)
+    [ -z "$newver" ] && newver="$latest"
+
+    do_start >/dev/null 2>&1
+
+    write_state '{"running":false,"done":true,"ok":true,"up_to_date":false,"current":"%s","new":"%s","message":"更新成功"}' \
+        "$(json_escape "$cur")" "$(json_escape "$newver")"
+    return 0
+}
+
+# 更新入口: WebUI (JSON) 异步启动后台 worker; 终端 (--human) 同步执行
+cmd_update() {
+    local ver="$1" was_running=0 rc=0 worker_pid=""
+    [ "$ver" = "--human" ] && ver=""
+    if [ "$HUMAN" = 1 ]; then
+        is_running && was_running=1
+        if [ -n "$ver" ]; then
+            sh "${MODDIR}/fetch-openp2p.sh" --ver "$ver" --no-restart 2>&1
+        else
+            sh "${MODDIR}/fetch-openp2p.sh" --no-restart 2>&1
+        fi
+        rc=$?
+        # 下载/校验阶段失败时服务通常还没停; 仅当它确实已停止时才拉起, 避免无谓重启
+        [ "$was_running" = 1 ] && ! is_running && do_start
+        return $rc
+    fi
+    rm -f "$UPDATE_STATE" "${UPDATE_STATE}.tmp" 2>/dev/null
+    nohup "${MODDIR}/openp2pctl" __update_worker "$ver" >/dev/null 2>&1 &
+    worker_pid=$!
+    # 与 do_start 相同: 把后台 worker 迁出可能被冻结的应用 cgroup
+    [ -w /sys/fs/cgroup/cgroup.procs ] && echo "$worker_pid" > /sys/fs/cgroup/cgroup.procs 2>/dev/null
+    printf '{"started":true}\n'
+}
+
+# 读取后台更新进度 (WebUI 轮询)
+cmd_update_status() {
+    if [ -s "$UPDATE_STATE" ]; then
+        cat "$UPDATE_STATE" 2>/dev/null
+    else
+        printf '{"running":false,"done":false}\n'
+    fi
+}
+
 main() {
     local sub="$1"; shift 2>/dev/null
     case "$sub" in
@@ -526,8 +653,11 @@ main() {
         netfix) cmd_netfix ;;
         netpin) cmd_netpin ;;
         netunpin) cmd_netunpin ;;
+        update) cmd_update "$1" ;;
+        update-status) cmd_update_status ;;
+        __update_worker) __update_worker "$1" ;;
         *)
-            [ "$HUMAN" = 1 ] && echo "用法: openp2pctl <status|start|stop|restart|toggle|config|log|tun|version|diag|netfix|netpin|netunpin>" ;;
+            [ "$HUMAN" = 1 ] && echo "用法: openp2pctl <status|start|stop|restart|toggle|config|log|tun|version|diag|netfix|netpin|netunpin|update|update-status>" ;;
     esac
 }
 

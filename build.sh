@@ -70,6 +70,7 @@ zip -r "${OUT}" \
   openp2p_core.sh \
   uninstall.sh \
   openp2pctl \
+  fetch-openp2p.sh \
   openp2p \
   config \
   webroot

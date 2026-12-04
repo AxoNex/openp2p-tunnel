@@ -15,7 +15,7 @@
 
 ### 变更
 
-- 移除 WebUI 与 `openp2pctl` 对 openp2p 核心的动态更新能力（删除 `update` / `update-status` 子命令、更新进度页面与相关状态文件），并删除 `fetch-openp2p.sh`；核心随模块打包。
+- 重新加回 WebUI 与 `openp2pctl` 的核心动态更新：更新源改为 `openp2p-cn/openp2p` 的 GitHub Releases（排除 pre-release），下载后按 release asset 的 SHA-256 digest 校验，校验失败即中止并保留原二进制；成功后备份 `openp2p.bak` 并重启服务。
 - `scripts/fetch-binary.sh` 改为从 `https://github.com/openp2p-cn/openp2p/releases` 下载（默认 latest）。
 - `network.ShareBandwidth` 默认值由 `3` 改为 `0`。
 

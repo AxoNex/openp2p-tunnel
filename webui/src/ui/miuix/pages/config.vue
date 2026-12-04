@@ -11,25 +11,34 @@ import {
   MiuixButton,
   MiuixIcon,
   MiuixIconButton,
-  MiuixText,
-  MiuixProgressIndicator,
-  MiuixDialog,
 } from "miuix-vue";
 import { Refresh, Settings } from "miuix-vue/icons";
 import { api } from "../../../lib/api";
 import { uiStore } from "../../../lib/stores/uiStore";
-import type { AppConfig, UpdateResult, UiStyle } from "../../../lib/types";
+import type { AppConfig, UiStyle, UpdateResult } from "../../../lib/types";
 
 const { t } = useI18n();
 
 const config = ref<AppConfig | null>(null);
 const saving = ref(false);
+
 const currentVersion = ref("");
 const updateResult = ref<UpdateResult | null>(null);
 const updating = ref(false);
-const updateStage = ref("");
-const showErrorDialog = ref(false);
-const errorMessage = ref("");
+const updateStage = ref<"" | "checking" | "downloading" | "restarting">("");
+
+const stageLabel = computed(() => {
+  switch (updateStage.value) {
+    case "checking":
+      return t("config.checking");
+    case "downloading":
+      return t("config.downloading");
+    case "restarting":
+      return t("config.restarting");
+    default:
+      return t("config.updating");
+  }
+});
 
 // UI 偏好 (设置段)
 const langCode = ref(uiStore.lang);
@@ -55,7 +64,7 @@ const serverHost = computed({
   },
 });
 const shareBandwidth = computed({
-  get: () => String(config.value?.network.ShareBandwidth ?? 3),
+  get: () => String(config.value?.network.ShareBandwidth ?? 0),
   set: (v: string) => {
     if (config.value) config.value.network.ShareBandwidth = Number(v) || 0;
   },
@@ -79,115 +88,69 @@ const autoClearLog = computed({
   },
 });
 
-async function load(): Promise<void> {
-  try {
-    config.value = await api.getConfig();
-  } catch (e) {
-    uiStore.notify((e as Error).message);
-  }
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function loadVersion(): Promise<void> {
   try {
-    currentVersion.value = (await api.getStatus()).version;
+    currentVersion.value = (await api.getStatus()).version || "";
   } catch {
-    currentVersion.value = "";
-  }
-}
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-function stageLabel(stage: string): string {
-  switch (stage) {
-    case "checking":
-      return t("config.checking");
-    case "downloading":
-      return t("config.downloading");
-    case "restarting":
-      return t("config.restarting");
-    default:
-      return stage;
+    // 版本读取失败不影响配置编辑
   }
 }
 
 async function updateCore(): Promise<void> {
+  if (updating.value) return;
   updating.value = true;
-  updateStage.value = t("config.checking");
   updateResult.value = null;
+  updateStage.value = "checking";
   try {
-    await api.update(); // 异步启动后台任务, 立即返回
-    const deadline = Date.now() + 120000; // 更新最多约 2 分钟
-    let done = false;
-    while (Date.now() < deadline) {
-      await sleep(800);
-      const st = await api.getUpdateStatus().catch(() => null);
-      if (!st) continue;
-      if (st.done) {
-        done = true;
-        const result: UpdateResult = {
-          ok: !!st.ok,
+    await api.update();
+    for (let i = 0; i < 480; i++) {
+      await sleep(750);
+      const st = await api.getUpdateStatus();
+      updateStage.value = st.stage ?? "";
+      if (!st.running && st.done) {
+        updateResult.value = {
+          ok: st.ok ?? false,
+          up_to_date: st.up_to_date ?? false,
           current: st.current ?? "",
           new: st.new ?? "",
-          up_to_date: !!st.up_to_date,
           message: st.message ?? "",
         };
-        updateResult.value = result;
-        if (result.up_to_date) {
-          uiStore.notify(`${t("config.upToDateSnack")} (${result.current})`);
-        } else if (result.ok) {
-          uiStore.notify(t("config.updatedSnack", { version: result.new || "?" }));
-        } else {
-          showError(result.message || t("config.updateFailed"));
-        }
+        if (st.ok) await loadVersion();
         break;
       }
-      if (st.running && st.stage) {
-        updateStage.value = stageLabel(st.stage);
+      if (i === 479) {
+        updateResult.value = {
+          ok: false,
+          up_to_date: false,
+          current: "",
+          new: "",
+          message: t("config.updateTimeout"),
+        };
       }
     }
-    if (!done) {
-      showError(t("config.updateTimeout"));
-    }
-    await loadVersion();
   } catch (e) {
-    showError((e as Error).message);
+    updateResult.value = {
+      ok: false,
+      up_to_date: false,
+      current: "",
+      new: "",
+      message: (e as Error).message,
+    };
   } finally {
     updating.value = false;
     updateStage.value = "";
   }
 }
 
-function showError(msg: string): void {
-  errorMessage.value = msg;
-  showErrorDialog.value = true;
-}
-
-async function copyError(): Promise<void> {
-  const ok = await copyText(errorMessage.value);
-  uiStore.notify(ok ? t("config.copied") : t("config.copyFailed"));
-}
-
-async function copyText(text: string): Promise<boolean> {
+async function load(): Promise<void> {
   try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // 回退到 execCommand
-  }
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(ta);
-    return ok;
-  } catch {
-    return false;
+    config.value = await api.getConfig();
+  } catch (e) {
+    uiStore.notify((e as Error).message);
   }
 }
 
@@ -288,45 +251,34 @@ onMounted(() => {
     <MiuixCard class="card">
       <MiuixBasicComponent
         :title="t('config.currentVersion')"
-        :summary="t('config.coreUpdateSummary')"
+        :summary="currentVersion || '-'"
       >
-        <template #end>
-          <MiuixText>{{ currentVersion || t("common.detecting") }}</MiuixText>
-        </template>
-      </MiuixBasicComponent>
-      <MiuixBasicComponent
-        v-if="updating"
-        :title="t('config.updateProgress')"
-        :summary="t('config.pleaseWait')"
-      >
-        <template #end>
-          <MiuixProgressIndicator type="infinite" :size="20" />
-        </template>
         <template #bottom>
-          <MiuixText>{{ updateStage }}</MiuixText>
+          <p class="update-summary">{{ t("config.coreUpdateSummary") }}</p>
+          <p v-if="updating" class="update-status">{{ stageLabel }}</p>
+          <p
+            v-else-if="updateResult"
+            class="update-status"
+            :class="updateResult.ok ? 'update-ok' : 'update-error'"
+          >
+            <template v-if="updateResult.ok && updateResult.up_to_date">
+              {{ t("config.upToDate") }} ({{ updateResult.current }})
+            </template>
+            <template v-else-if="updateResult.ok">
+              {{ t("config.updated") }}: {{ updateResult.current }} → {{ updateResult.new }}
+            </template>
+            <template v-else>{{ updateResult.message }}</template>
+          </p>
+          <MiuixButton
+            type="primary"
+            class="update-button"
+            :disabled="updating"
+            @click="updateCore"
+          >
+            {{ updating ? t("config.updating") : t("config.updateToLatest") }}
+          </MiuixButton>
         </template>
       </MiuixBasicComponent>
-      <MiuixBasicComponent
-        v-else-if="updateResult"
-        :title="updateResult.ok ? t('config.updateResult') : t('config.updateFailed')"
-        :summary="updateResult.up_to_date ? t('config.upToDate') : updateResult.message"
-      >
-        <template #end>
-          <MiuixText>{{ updateResult.new || "-" }}</MiuixText>
-        </template>
-      </MiuixBasicComponent>
-    </MiuixCard>
-    <MiuixCard class="card action-card">
-      <div class="action-bar">
-        <MiuixButton
-          type="primary"
-          class="grow"
-          :disabled="updating"
-          @click="updateCore"
-        >
-          {{ updating ? t("config.updating") : t("config.updateToLatest") }}
-        </MiuixButton>
-      </div>
     </MiuixCard>
 
     <MiuixSmallTitle :text="t('config.settings')" />
@@ -358,20 +310,6 @@ onMounted(() => {
         </template>
       </MiuixBasicComponent>
     </MiuixCard>
-
-    <!-- 更新失败弹窗 (不自动关闭, 可复制错误信息) -->
-    <MiuixDialog
-      v-model="showErrorDialog"
-      :title="t('config.updateFailed')"
-      :summary="errorMessage"
-    >
-      <template #default="{ close }">
-        <div class="dialog-actions">
-          <MiuixButton @click="copyError">{{ t("config.copyError") }}</MiuixButton>
-          <MiuixButton type="primary" @click="close">{{ t("common.close") }}</MiuixButton>
-        </div>
-      </template>
-    </MiuixDialog>
 
     <MiuixCard class="card action-card">
       <div class="action-bar">
@@ -413,13 +351,6 @@ onMounted(() => {
   flex: 1;
 }
 
-.dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 8px;
-}
-
 .native-select {
   width: 100%;
   padding: 10px 12px;
@@ -428,5 +359,31 @@ onMounted(() => {
   background: var(--m-color-surface-container, transparent);
   color: var(--m-color-on-surface);
   font-size: 14px;
+}
+
+.update-summary {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--m-color-on-surface-variant);
+}
+
+.update-status {
+  margin: 4px 0 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.update-ok {
+  color: var(--m-color-primary);
+}
+
+.update-error {
+  color: var(--m-color-error, #b3261e);
+}
+
+.update-button {
+  width: 100%;
+  margin-top: 4px;
 }
 </style>
