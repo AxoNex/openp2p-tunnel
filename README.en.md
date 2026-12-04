@@ -12,6 +12,12 @@
 
 This project is based on OpenP2P NAT traversal. It supports creating the `optun` system-level virtual network interface via root direct TUN (without relying on Android VPN Service) to achieve SDWAN networking, and provides a four-page (Status, Config, Logs, About) Miuix/MD3 graphical WebUI based on miuix-vue.
 
+> [!WARNING]
+> This module by default connects the openp2p core to `api.openp2p.cn:27183`. This server is operated by the openp2p project team (a third party) and is not self-built or controllable by this module; the signaling, node discovery required for NAT traversal, and data relay when direct connection is unavailable may all pass through this server and public shared nodes. Therefore, this module by default uses third-party servers and third-party traffic; the service is free to use but is centrally operated by a third party and is not a free network service controlled by users or the free software community. Its availability, rate limits, node quality, terms of service, and data processing policies are all determined by the third party and may be adjusted or discontinued at any time. Do not transmit sensitive data without evaluating compliance and privacy risks.
+
+> [!NOTE]
+> For self-hosted control, you can switch to a self-built openp2p server. The official open-source lightweight server implementation of openp2p is [gateway-lite](https://github.com/openp2p-cn/gateway-lite)
+
 ## Compatibility
 
 - **Root direct TUN**: This module packages the `linux-arm64` build (`GOOS=linux`), using `optun`'s `wireguard-go` TUN path rather than the VPN-Service stub of the `android` build.
