@@ -19,6 +19,9 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v5
+        with:
+          # 需要完整历史和 tag，才能计算上个 tag 至当前 tag 的提交列表
+          fetch-depth: 0
 
       - name: 设置 pnpm
         uses: pnpm/action-setup@v5
@@ -47,6 +50,10 @@ jobs:
 
       - name: 生成 build summary
         run: |
+          # 以构建期实际下载的核心信息为准 (workflow env 里的 latest 只是输入)
+          if [ -f .openp2p-build-info ]; then
+            . ./.openp2p-build-info
+          fi
           PACKED_SHA256=$(unzip -p "openp2p-tunnel-${VERSION}.zip" openp2p | sha256sum | cut -d' ' -f1)
 
           {
@@ -70,19 +77,42 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" "openp2p-tunnel-${VERSION}.zip" \
-            --title "v${VERSION}" \
-            --generate-notes
+          # 以构建期实际下载的核心信息为准 (workflow env 里的 latest 只是输入)
+          if [ -f .openp2p-build-info ]; then
+            . ./.openp2p-build-info
+          fi
 
-          # 在自动生成的 release notes 后追加打包的 openp2p 核心信息
-          CURRENT_BODY=$(gh release view "${GITHUB_REF_NAME}" --json body -q .body)
+          # 取当前 tag 之前最近的 tag；首个 release 没有上个 tag 时，列出全部提交
+          PREV_TAG=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          if [ -n "${PREV_TAG}" ]; then
+            RANGE="${PREV_TAG}..${GITHUB_REF_NAME}"
+            FULL_CHANGELOG="https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${GITHUB_REF_NAME}"
+          else
+            RANGE="${GITHUB_REF_NAME}"
+            FULL_CHANGELOG="https://github.com/${GITHUB_REPOSITORY}/commits/${GITHUB_REF_NAME}"
+          fi
+
           {
-            printf '%s\n\n' "${CURRENT_BODY}"
-            echo "## 打包的 openp2p 核心"
+            echo "## 模块信息"
             echo ""
             echo "| 项目 | 值 |"
             echo "| --- | --- |"
-            echo "| 版本 | \`${OPENP2P_VERSION}\` |"
-            echo "| SHA-256 | \`${OPENP2P_SHA256}\` |"
+            echo "| 模块版本 | \`${VERSION}\` |"
+            echo "| openp2p 核心版本 | \`${OPENP2P_VERSION}\` |"
+            echo "| openp2p SHA-256 | \`${OPENP2P_SHA256}\` |"
+            echo "| 构建产物 | \`openp2p-tunnel-${VERSION}.zip\` |"
+            echo ""
+            echo "## Changelog"
+            echo ""
+            # 从新到旧列出提交，格式: [commit号](commit链接) commit summary
+            git log "${RANGE}" --pretty=format:"- [%h](https://github.com/${GITHUB_REPOSITORY}/commit/%H) %s"
+            echo ""
+            echo ""
+            echo "## Full Changelog"
+            echo ""
+            echo "${FULL_CHANGELOG}"
           } > release-notes.md
-          gh release edit "${GITHUB_REF_NAME}" --notes-file release-notes.md
+
+          gh release create "${GITHUB_REF_NAME}" "openp2p-tunnel-${VERSION}.zip" \
+            --title "v${VERSION}" \
+            --notes-file release-notes.md
