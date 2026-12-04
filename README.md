@@ -12,6 +12,12 @@
 
 本项目基于 OpenP2P 内网穿透，支持通过 root 直连 TUN 创建 optun 系统级虚拟网卡（不依赖 Android VPN Service）完成 SDWAN 组网，并提供基于 miuix-vue 的状态、配置、日志、关于四页 Miuix/MD3 图形化 WebUI。
 
+> [!WARNING]
+> 本模块默认将 openp2p 核心连接到 `api.openp2p.cn:27183`。该服务器由 openp2p 项目方（第三方）运营，并非本模块自建或可控；穿透所需的信令、节点发现，以及无法直连时的数据中继，都可能经过该服务器和公共共享节点。因此，本模块默认使用第三方服务器与第三方流量；该服务可免费使用，但由第三方集中运营，不属于由用户或自由软件社区掌控的自由网络服务。其可用性、限速、节点质量、服务条款及数据处理策略均由第三方决定，可能随时调整或中断。请勿在未评估合规与隐私风险的情况下传输敏感数据。
+
+> [!NOTE]
+> 如需自主可控，可改用自建 openp2p 服务器。openp2p 官方开源的轻量服务器实现为 [gateway-lite](https://github.com/openp2p-cn/gateway-lite)
+
 ## 兼容性
 
 - **root 直连 TUN**：本模块打包的是 `linux-arm64` 构建（`GOOS=linux`），走 `optun` 的 `wireguard-go` TUN 路径，而非 `android` 构建的 VPN-Service 桩。
