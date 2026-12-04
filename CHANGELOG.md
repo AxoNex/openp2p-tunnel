@@ -10,8 +10,19 @@
 - GitHub Actions 持续集成与发布：
   - `ci.yml`：推送 `main` 分支自动构建 canary 测试版并上传为 Artifact（不再创建 release）。
   - `release.yml`：推送 `v*` tag 自动构建正式版并发布 release（自动校验 tag 与 `module.prop` 版本一致）。
-- `scripts/fetch-binary.sh`：CI 辅助脚本，从官方源下载 openp2p 核心二进制。
+- 构建信息可追溯：`fetch-binary.sh` 从 `openp2p-cn/openp2p` 的最新 GitHub Release 下载核心，记录版本与 SHA-256；CI/Release 构建输出 build summary，Release 描述列出打包的 openp2p 版本与 SHA-256，并校验 zip 内核心与下载时完全一致。
 - `build.sh` 新增 `--fetch-binary`（自动下载二进制）与 `--canary`（输出固定文件名 `openp2p-tunnel-canary.zip`）。
+
+### 变更
+
+- 移除 WebUI 与 `openp2pctl` 对 openp2p 核心的动态更新能力（删除 `update` / `update-status` 子命令、更新进度页面与相关状态文件），并删除 `fetch-openp2p.sh`；核心随模块打包。
+- `scripts/fetch-binary.sh` 改为从 `https://github.com/openp2p-cn/openp2p/releases` 下载（默认 latest）。
+- `network.ShareBandwidth` 默认值由 `3` 改为 `0`。
+
+### 移除
+
+- 所有对 `/dev/net/tun`（及 `/dev/tun`）的权限放宽设置（设备节点仅保留创建与符号链接）。
+- 所有跳过 TLS 证书校验的下载参数（`curl` / `wget`）。
 
 ### 文档
 

@@ -3,7 +3,7 @@
     "Token": "YOUR_TOKEN_HERE",
     "Node": "",
     "User": "",
-    "ShareBandwidth": 3,
+    "ShareBandwidth": 0,
     "ServerHost": "api.openp2p.cn",
     "ServerIP": "",
     "ServerPort": 27183,

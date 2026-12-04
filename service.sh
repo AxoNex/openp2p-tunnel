@@ -33,8 +33,6 @@ if [ ! -e /dev/net/tun ]; then
         mknod /dev/net/tun c 10 200 2>/dev/null
     fi
 fi
-chmod 666 /dev/net/tun 2>/dev/null
-chmod 666 /dev/tun 2>/dev/null
 
 # 打开 IPv4 转发
 echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null

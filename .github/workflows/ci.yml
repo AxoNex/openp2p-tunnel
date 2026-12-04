@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # openp2p 核心来源: https://github.com/openp2p-cn/openp2p/releases
+  # latest = 最新 Release; 如需固定版本, 改为具体版本号 (如 3.25.11)
+  OPENP2P_VERSION: latest
+
 jobs:
   build-canary:
     runs-on: ubuntu-latest
@@ -30,6 +35,28 @@ jobs:
 
       - name: 构建并打包 (canary)
         run: sh build.sh --canary --fetch-binary
+
+      - name: 生成 build summary
+        run: |
+          MODULE_VERSION=$(grep '^version=' module.prop | cut -d= -f2)
+          PACKED_SHA256=$(unzip -p openp2p-tunnel-canary.zip openp2p | sha256sum | cut -d' ' -f1)
+
+          {
+            echo "## openp2p-tunnel Canary 构建信息"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            echo "| 模块版本 | \`${MODULE_VERSION}\` |"
+            echo "| openp2p 核心版本 | \`${OPENP2P_VERSION}\` |"
+            echo "| openp2p SHA-256 (下载) | \`${OPENP2P_SHA256}\` |"
+            echo "| openp2p SHA-256 (zip 内) | \`${PACKED_SHA256}\` |"
+            echo "| 构建产物 | \`openp2p-tunnel-canary.zip\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${PACKED_SHA256}" != "${OPENP2P_SHA256}" ]; then
+            echo "::error::zip 内 openp2p SHA-256 与下载时不一致 (${PACKED_SHA256} != ${OPENP2P_SHA256})"
+            exit 1
+          fi
 
       - name: 上传 canary 构建产物
         uses: actions/upload-artifact@v6

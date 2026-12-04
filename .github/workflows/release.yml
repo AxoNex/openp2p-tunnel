@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write
 
+env:
+  # openp2p 核心来源: https://github.com/openp2p-cn/openp2p/releases
+  # latest = 最新 Release; 如需固定版本, 改为具体版本号 (如 3.25.11)
+  OPENP2P_VERSION: latest
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -40,6 +45,27 @@ jobs:
       - name: 构建并打包 (release)
         run: sh build.sh --fetch-binary
 
+      - name: 生成 build summary
+        run: |
+          PACKED_SHA256=$(unzip -p "openp2p-tunnel-${VERSION}.zip" openp2p | sha256sum | cut -d' ' -f1)
+
+          {
+            echo "## openp2p-tunnel Release 构建信息"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            echo "| 模块版本 | \`${VERSION}\` |"
+            echo "| openp2p 核心版本 | \`${OPENP2P_VERSION}\` |"
+            echo "| openp2p SHA-256 (下载) | \`${OPENP2P_SHA256}\` |"
+            echo "| openp2p SHA-256 (zip 内) | \`${PACKED_SHA256}\` |"
+            echo "| 构建产物 | \`openp2p-tunnel-${VERSION}.zip\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${PACKED_SHA256}" != "${OPENP2P_SHA256}" ]; then
+            echo "::error::zip 内 openp2p SHA-256 与下载时不一致 (${PACKED_SHA256} != ${OPENP2P_SHA256})"
+            exit 1
+          fi
+
       - name: 发布 release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -47,3 +73,16 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" "openp2p-tunnel-${VERSION}.zip" \
             --title "v${VERSION}" \
             --generate-notes
+
+          # 在自动生成的 release notes 后追加打包的 openp2p 核心信息
+          CURRENT_BODY=$(gh release view "${GITHUB_REF_NAME}" --json body -q .body)
+          {
+            printf '%s\n\n' "${CURRENT_BODY}"
+            echo "## 打包的 openp2p 核心"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            echo "| 版本 | \`${OPENP2P_VERSION}\` |"
+            echo "| SHA-256 | \`${OPENP2P_SHA256}\` |"
+          } > release-notes.md
+          gh release edit "${GITHUB_REF_NAME}" --notes-file release-notes.md

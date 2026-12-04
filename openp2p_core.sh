@@ -14,9 +14,9 @@ MODULE_PROP="${MODDIR}/module.prop"
 OPENP2P="${MODDIR}/openp2p"
 
 # 兜底默认值(配置缺失时使用)
-DEFAULT_MONITOR_INTERVAL="5s"
+DEFAULT_MONITOR_INTERVAL="10s"
 DEFAULT_LOG_LEVEL=1
-DEFAULT_SHARE_BANDWIDTH=3
+DEFAULT_SHARE_BANDWIDTH=0
 DEFAULT_SERVER_HOST="api.openp2p.cn"
 DEFAULT_INSECURE=false
 DEFAULT_TZ="Asia/Shanghai"
@@ -103,8 +103,6 @@ ensure_tun() {
             mknod /dev/net/tun c 10 200 2>/dev/null
         fi
     fi
-    chmod 666 /dev/net/tun 2>/dev/null
-    chmod 666 /dev/tun 2>/dev/null
     # 打开 IPv4 转发
     echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null
 }

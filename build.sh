@@ -1,7 +1,7 @@
 #!/bin/sh
 # openp2p-tunnel 构建脚本
 # 在联网的机器上执行:
-#   1. (可选) 下载 openp2p 二进制
+#   1. (可选) 从 openp2p-cn/openp2p 的 GitHub Releases 下载 openp2p 二进制
 #   2. 构建 WebUI (pnpm install + pnpm build) → webroot/
 #   3. 打包模块为 zip
 #
@@ -31,12 +31,16 @@ VERSION=$(grep '^version=' "${MODULE_DIR}/module.prop" | cut -d= -f2)
 [ -n "$VERSION" ] || { echo "!! 无法从 module.prop 读取 version"; exit 1; }
 
 # openp2p 核心二进制不纳入版本库, 需先获取
-if [ "$FETCH_BINARY" = 1 ] && [ ! -f "${MODULE_DIR}/openp2p" ]; then
+if [ "$FETCH_BINARY" = 1 ]; then
     echo "==> 下载 openp2p 核心二进制"
     sh "${MODULE_DIR}/scripts/fetch-binary.sh"
+    # 子进程无法回传环境变量, 读取下载脚本落盘的构建信息
+    if [ -f "${MODULE_DIR}/.openp2p-build-info" ]; then
+        . "${MODULE_DIR}/.openp2p-build-info"
+    fi
 fi
 if [ ! -f "${MODULE_DIR}/openp2p" ]; then
-    echo "!! 缺少 openp2p 核心二进制, 请先运行: sh fetch-openp2p.sh"
+    echo "!! 缺少 openp2p 核心二进制, 请先运行: sh scripts/fetch-binary.sh"
     echo "   或加 --fetch-binary 自动下载 (CI)"
     exit 1
 fi
@@ -66,9 +70,28 @@ zip -r "${OUT}" \
   openp2p_core.sh \
   uninstall.sh \
   openp2pctl \
-  fetch-openp2p.sh \
   openp2p \
   config \
   webroot
+
+# 校验: 确认最终 zip 内的 openp2p 与构建期记录的 SHA-256 完全一致
+if [ -n "${OPENP2P_SHA256:-}" ]; then
+    if command -v unzip >/dev/null 2>&1; then
+        if command -v sha256sum >/dev/null 2>&1; then
+            PACKED_SHA256="$(unzip -p "${OUT}" openp2p | sha256sum | awk '{print $1}')"
+        else
+            PACKED_SHA256="$(unzip -p "${OUT}" openp2p | shasum -a 256 | awk '{print $1}')"
+        fi
+        if [ "${PACKED_SHA256}" != "${OPENP2P_SHA256}" ]; then
+            echo "!! 打包校验失败: zip 内 openp2p SHA-256 与下载时不一致" >&2
+            echo "   期望: ${OPENP2P_SHA256}" >&2
+            echo "   实际: ${PACKED_SHA256}" >&2
+            exit 1
+        fi
+        echo "==> 校验通过: openp2p ${OPENP2P_VERSION:-未知版本} SHA-256 ${PACKED_SHA256}"
+    else
+        echo "!! 未找到 unzip, 跳过打包后的 SHA-256 校验" >&2
+    fi
+fi
 
 echo "==> 完成: ${MODULE_DIR}/${OUT}"

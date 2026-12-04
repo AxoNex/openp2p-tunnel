@@ -40,9 +40,8 @@
 - **Android 路由兜底**：`netfix` 手动补齐 `ip_forward`、子网路由到独立表 100、高优先级策略路由 `to <子网> lookup 100`、FORWARD/SNAT 规则。原因是 Android 策略路由无 `lookup main`，内核只写 `main` 表时路由可能不命中。
 - **守护机制**：`openp2p_core.sh` 在 `optun` 上线后约每 10 秒自动调用幂等 `netfix`。
 - **进程保活**：将 openp2p 与守护循环迁出应用 cgroup，写入 `/sys/fs/cgroup/cgroup.procs` 根组并 `renice -20`，避免切后台被 freezer 冻结。
-- **控制脚本**：WebUI 通过 KernelSU `ksu.exec` 调用 `openp2pctl`，输出 JSON；支持状态、启停、配置、日志、TUN、诊断、netfix、netpin、更新等。
-- **更新核心**：`openp2pctl update` JSON 模式异步执行，阶段写入 `update.state`，由 `update-status` 轮询；从官方源下载 linux-arm64 核心，备份旧二进制为 `openp2p.bak`，失败回退备用域名。
-- **WebUI**：源码在 `webui/`，联网机器 `pnpm install && pnpm build`，产物到 `../webroot`；shell 层不依赖 WebUI。
+- **控制脚本**：WebUI 通过 KernelSU `ksu.exec` 调用 `openp2pctl`，输出 JSON；支持状态、启停、配置、日志、TUN、诊断、netfix、netpin 等。
+- **WebUI**：源码在 `webui/`，联网机器 `pnpm install && pnpm build`，产物到 `../webroot`；shell 层不依赖 WebUI。核心二进制随模块打包，模块内不提供在线更新。
 
 ## 错误排查
 
@@ -62,7 +61,6 @@
 - 内核缺少 TUN 驱动时系统级虚拟网卡无法建立，但穿透功能不受影响。
 - `netfix`、`netpin` 均为运行时内存态改动，重启还原，不修改系统文件。
 - `netpin` 是实验性诊断手段，仅钉到当前接口；切换 WiFi/移动网后可能指向旧接口导致断连，不建议长期开启，可用 `netunpin` 撤销。
-- `openp2pctl update` 默认异步；终端需同步输出时加 `--human`。
 - 使用 sing-box 等透明代理并开启 fake-ip 时，**必须**将 `openp2p.cn` 设为直连，必要时在 DNS 规则中排除 fake-ip。
 - 模块不自动改写 `network.ServerHost`，TLS SNI 始终为域名；`-insecure` 仅在显式配置时开启。
 - openp2p 只触碰 `filter/FORWARD` 与 `nat/POSTROUTING`，不碰 mangle，与 tproxy/ebpf/tun2socks 互不干扰。
@@ -73,18 +71,17 @@
 openp2p-tunnel/
 ├── module.prop          # 模块元信息 (id=openp2p-tunnel)
 ├── service.sh           # 启动脚本 (等待开机 → 准备 TUN → 启动守护)
-├── post-fs-data.sh      # 早期挂载 (权限 + TUN 设备节点 + ip_forward)
+├── post-fs-data.sh      # 早期初始化 (TUN 设备节点 + ip_forward)
 ├── openp2p_core.sh      # 守护循环 (监控/拉起 openp2p)
 ├── action.sh            # 管理器动作按钮
 ├── openp2pctl           # JSON 控制脚本 (WebUI 后端)
-├── fetch-openp2p.sh     # 下载并替换最新 openp2p 核心
 ├── uninstall.sh
-├── openp2p              # linux-arm64 二进制 (系统级 TUN, 由 fetch-openp2p.sh 下载)
+├── openp2p              # linux-arm64 二进制 (系统级 TUN, 由 scripts/fetch-binary.sh 从 GitHub Releases 下载)
 ├── config/config.json   # 默认配置模板
 ├── webroot/             # 构建后的 WebUI (icon.svg + index.html + assets, 由 pnpm build 生成)
 ├── webui/               # WebUI 源码 (Vue3+Vite+miuix-vue)
 ├── build.sh             # 构建 WebUI 并打包 zip
-├── scripts/fetch-binary.sh   # CI 辅助: 下载 openp2p 二进制
+├── scripts/fetch-binary.sh   # 从 openp2p-cn/openp2p GitHub Releases 下载核心, 并记录版本与 SHA-256
 ├── .github/workflows/        # GitHub Actions (ci.yml + release.yml)
 ├── CHANGELOG.md         # 变更日志
 └── README.md
@@ -98,7 +95,7 @@ openp2p-tunnel/
 | `network.Node` | 节点名称（留空自动「品牌-型号」） | 空 |
 | `network.ServerHost` | 服务器地址 | `api.openp2p.cn` |
 | `network.ServerIP` | 服务器公网 IP（守护循环自动补全，仅供展示/诊断，可留空） | 空 |
-| `network.ShareBandwidth` | 共享带宽 (Mbps) | `3` |
+| `network.ShareBandwidth` | 共享带宽 (Mbps) | `0` |
 | `network.ServerPort` | 服务器端口 | `27183` |
 | `network.PublicIPPort` | 公网 IP 端口 | `7037` |
 | `TLSInsecureSkipVerify` | 跳过 TLS 校验 | `false` |
