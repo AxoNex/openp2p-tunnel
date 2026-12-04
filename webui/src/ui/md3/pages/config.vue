@@ -263,7 +263,7 @@ onMounted(() => {
         <span v-else>{{ updateResult.message }}</span>
       </div>
       <div class="md3-actions update-actions">
-        <md-filled-button :disabled="updating" @click="updateCore">
+        <md-filled-button class="grow" :disabled="updating" @click="updateCore">
           {{ updating ? t("config.updating") : t("config.updateToLatest") }}
         </md-filled-button>
       </div>
@@ -370,5 +370,9 @@ onMounted(() => {
 
 .update-actions {
   margin-top: 10px;
+}
+
+.update-actions md-filled-button {
+  width: 100%;
 }
 </style>

@@ -11,6 +11,7 @@ import {
   MiuixButton,
   MiuixIcon,
   MiuixIconButton,
+  MiuixProgressIndicator,
 } from "miuix-vue";
 import { Refresh, Settings } from "miuix-vue/icons";
 import { api } from "../../../lib/api";
@@ -255,7 +256,15 @@ onMounted(() => {
       >
         <template #bottom>
           <p class="update-summary">{{ t("config.coreUpdateSummary") }}</p>
-          <p v-if="updating" class="update-status">{{ stageLabel }}</p>
+          <p v-if="updating" class="update-status update-running">
+            <MiuixProgressIndicator
+              type="infinite"
+              :size="16"
+              :stroke-width="2"
+              class="update-spinner"
+            />
+            <span>{{ stageLabel }}</span>
+          </p>
           <p
             v-else-if="updateResult"
             class="update-status"
@@ -372,6 +381,16 @@ onMounted(() => {
   margin: 4px 0 8px;
   font-size: 13px;
   line-height: 1.5;
+}
+
+.update-running {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-spinner {
+  flex: none;
 }
 
 .update-ok {

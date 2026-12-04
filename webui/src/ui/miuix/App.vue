@@ -23,7 +23,9 @@ const titles = computed(() => [
   t("tabs.info"),
 ]);
 
-uiStore.setToastHandler((text) => showSnackbar({ message: text }));
+uiStore.setToastHandler((text) =>
+  showSnackbar({ message: text, withDismissAction: true }),
+);
 onBeforeUnmount(() => uiStore.setToastHandler());
 </script>
 
