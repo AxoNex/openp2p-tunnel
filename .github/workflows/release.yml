@@ -105,7 +105,7 @@ jobs:
             echo "## Changelog"
             echo ""
             # 从新到旧列出提交，格式: [`commit号`](commit链接) commit summary
-            git log "${RANGE}" --pretty=format:"- [%x60%h%x60](https://github.com/${GITHUB_REPOSITORY}/commit/%H) %s"
+            git log "${RANGE}" --pretty=format:"[%x60%h%x60](https://github.com/${GITHUB_REPOSITORY}/commit/%H) %s"
             echo ""
             echo ""
             echo "## Full Changelog"
